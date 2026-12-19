@@ -1,0 +1,21 @@
+# 本地凭据
+.secrets/
+.env
+.env.*
+*.key
+master.key
+
+# 运行数据
+data/
+*.db
+*.db-wal
+*.db-shm
+.run-test/
+
+# 构建产物
+quotascan.exe
+dist/
+web/node_modules/
+
+# Vite 的产物被 Go embed，必须提交，否则 go build 失败
+!internal/server/web/dist/

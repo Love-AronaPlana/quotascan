@@ -1,0 +1,10 @@
+# Keep every text file as LF in the repository. A Dockerfile or shell script
+# with CRLF line endings fails inside a Linux container, and the global
+# core.autocrlf=true on Windows would convert them on checkout.
+* text=auto eol=lf
+
+# These are already LF and must stay byte-for-byte identical.
+*.svg text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf

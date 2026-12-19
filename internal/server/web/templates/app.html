@@ -1,0 +1,24 @@
+{{define "content"}}<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>{{.Title}} · {{.SiteTitle}}</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/theme.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script id="page-data" type="application/json">{{jsonAttr .PageData}}</script>
+  <noscript>
+    <div class="notice notice-danger" role="alert">
+      这个页面需要启用 JavaScript 才能显示。请在浏览器设置里允许本站点的脚本后刷新。
+    </div>
+  </noscript>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>{{end}}

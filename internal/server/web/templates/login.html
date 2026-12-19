@@ -1,0 +1,21 @@
+{{define "content"}}
+<div class="auth">
+  <div class="auth-card">
+    {{template "authBrand" .SiteTitle}}
+    <h1 class="auth-title">登录</h1>
+    <p class="auth-sub">查看各站点的账户剩余额度</p>
+    {{if .Error}}<div class="notice notice-danger" role="alert">{{if eq .Error "invalid"}}用户名或密码不正确{{else if eq .Error "rate_limited"}}尝试次数过多，请 15 分钟后再试{{else if eq .Error "bad_request"}}请求格式不正确，请重试{{else}}登录失败，请重试{{end}}</div>{{end}}
+    <form method="post" action="/login" class="form" autocomplete="on">
+      <div class="field">
+        <label class="field-label" for="login-username">用户名</label>
+        <input class="input" id="login-username" type="text" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label class="field-label" for="login-password">密码</label>
+        <input class="input" id="login-password" type="password" name="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">登录</button>
+    </form>
+  </div>
+</div>
+{{end}}

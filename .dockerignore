@@ -1,0 +1,17 @@
+.git
+.github
+.secrets
+.run-test
+data
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.exe
+dist
+PLAN.md
+# The image builds the application itself; a locally built bundle must not
+# leak into the Go build stage.
+web/node_modules
+web/dist
+internal/server/web/dist

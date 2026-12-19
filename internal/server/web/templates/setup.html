@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="auth">
+  <div class="auth-card">
+    {{template "authBrand" "QuotaScan"}}
+    <h1 class="auth-title">创建管理员</h1>
+    <p class="auth-sub">这是第一次运行，设置一个登录账号。密码至少 8 位。</p>
+    {{if .Error}}<div class="notice notice-danger" role="alert">{{if eq .Error "password"}}密码至少需要 8 个字符{{else if eq .Error "mismatch"}}两次输入的密码不一致{{else if eq .Error "username"}}请输入 1 到 40 个字符的用户名{{else if eq .Error "token"}}初始化令牌不正确，请查看启动日志{{else if eq .Error "bad_request"}}请求格式不正确，请重试{{else}}初始化失败，请重试{{end}}</div>{{end}}
+    <form method="post" action="/setup" class="form" autocomplete="on">
+      <div class="field">
+        <label class="field-label" for="setup-username">用户名</label>
+        <input class="input" id="setup-username" type="text" name="username" value="admin" maxlength="40" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label class="field-label" for="setup-password">密码</label>
+        <input class="input" id="setup-password" type="password" name="password" autocomplete="new-password" minlength="8" required aria-describedby="setup-password-hint">
+        <span class="field-hint" id="setup-password-hint">至少 8 个字符</span>
+      </div>
+      <div class="field">
+        <label class="field-label" for="setup-confirm">确认密码</label>
+        <input class="input" id="setup-confirm" type="password" name="confirm" autocomplete="new-password" minlength="8" required>
+      </div>
+      {{if .Remote}}
+      <div class="field">
+        <label class="field-label" for="setup-token">初始化令牌</label>
+        <input class="input" id="setup-token" type="password" name="setup_token" autocomplete="off" required aria-describedby="setup-token-hint">
+        <span class="field-hint" id="setup-token-hint">从远程访问时需要，即启动日志里打印的令牌</span>
+      </div>
+      {{end}}
+      <button type="submit" class="btn btn-primary btn-block">创建并登录</button>
+    </form>
+  </div>
+</div>
+{{end}}

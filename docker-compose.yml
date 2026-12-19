@@ -1,0 +1,44 @@
+services:
+  quotascan:
+    build:
+      context: .
+      args:
+        VERSION: ${QUOTASCAN_VERSION:-dev}
+        # Override these to build from a mirror or a locally cached image on
+        # a network that cannot reach Docker Hub.
+        GO_IMAGE: ${QUOTASCAN_GO_IMAGE:-golang:1.26.12-alpine}
+        RUNTIME_IMAGE: ${QUOTASCAN_RUNTIME_IMAGE:-alpine:3.23}
+        NODE_IMAGE: ${QUOTASCAN_NODE_IMAGE:-node:24-alpine}
+        NPM_REGISTRY: ${QUOTASCAN_NPM_REGISTRY:-https://registry.npmjs.org}
+    image: quotascan:${QUOTASCAN_VERSION:-dev}
+    container_name: quotascan
+    restart: unless-stopped
+    ports:
+      # Bound to the loopback interface. Put a reverse proxy in front of it
+      # when the dashboard must be reachable from other machines.
+      # Change the host port with QUOTASCAN_PORT when 8080 is taken.
+      - "127.0.0.1:${QUOTASCAN_PORT:-8080}:8080"
+    environment:
+      QUOTASCAN_ADDR: "0.0.0.0:8080"
+      QUOTASCAN_DATA_DIR: "/data"
+      # Leave empty to generate a key into /data/master.key on first start.
+      QUOTASCAN_MASTER_KEY: "${QUOTASCAN_MASTER_KEY:-}"
+      # Set a password to create the administrator on first start, which
+      # skips the setup page and its one-time token.
+      QUOTASCAN_ADMIN_USERNAME: "${QUOTASCAN_ADMIN_USERNAME:-admin}"
+      QUOTASCAN_ADMIN_PASSWORD: "${QUOTASCAN_ADMIN_PASSWORD:-}"
+      # Turn on only when a trusted reverse proxy sets X-Forwarded-For.
+      QUOTASCAN_TRUST_PROXY: "${QUOTASCAN_TRUST_PROXY:-false}"
+      # The addresses or CIDR blocks of that proxy. A forwarding header from
+      # any other source is ignored.
+      QUOTASCAN_TRUSTED_PROXIES: "${QUOTASCAN_TRUSTED_PROXIES:-}"
+      # Keep false unless an account really lives on the local network.
+      QUOTASCAN_ALLOW_PRIVATE_UPSTREAM: "${QUOTASCAN_ALLOW_PRIVATE_UPSTREAM:-false}"
+      QUOTASCAN_COOKIE_SECURE: "${QUOTASCAN_COOKIE_SECURE:-auto}"
+      QUOTASCAN_PUBLIC_URL: "${QUOTASCAN_PUBLIC_URL:-}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - quotascan-data:/data
+
+volumes:
+  quotascan-data:
