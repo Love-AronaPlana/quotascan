@@ -30,6 +30,24 @@ export function amounts(account: AccountView, currency: Currency): { main: strin
   return { main: usd, alt: cny ?? '' };
 }
 
+/** Formats the estimated remaining lifetime at the current burn rate. */
+function fmtLeft(hours: number): string {
+  if (hours >= 24) return `${(hours / 24).toFixed(1)} 天后`;
+  if (hours >= 1) return `${hours.toFixed(1)} 小时后`;
+  return `${Math.max(1, Math.round(hours * 60))} 分钟后`;
+}
+
+/** One line with the 24-hour burn rate and the estimated time left. */
+function burnLine(account: AccountView): string | null {
+  if (!account.snapshot_ok || account.burn_per_hour_usd === null || account.burn_per_hour_usd === undefined) return null;
+  const rate = Number(account.burn_per_hour_usd.toFixed(4)).toString();
+  let text = `24 小时 $${rate}/小时`;
+  if (account.hours_left !== null && account.hours_left !== undefined && account.hours_left > 0) {
+    text += ` · 约 ${fmtLeft(account.hours_left)}用完`;
+  }
+  return text;
+}
+
 export function AccountCard({ account, currency }: { account: AccountView; currency: Currency }) {
   const [editing, setEditing] = useState(false);
   const refresh = useRefreshAccount();
@@ -38,6 +56,7 @@ export function AccountCard({ account, currency }: { account: AccountView; curre
     account.kind && account.snapshot_ok
       ? (KIND_LABEL[account.kind] ?? account.kind) + (account.cny_rate ? ` · 汇率 ${account.cny_rate}` : '')
       : hostOf(account.base_url);
+  const burn = burnLine(account);
 
   const onRefresh = () => {
     refresh.mutate(account.id, {
@@ -67,6 +86,7 @@ export function AccountCard({ account, currency }: { account: AccountView; curre
         {amount.alt ? <span className="card-amount-alt">{amount.alt}</span> : null}
       </div>
       <div className="card-sub">{sub}</div>
+      {burn ? <div className="card-sub card-burn">{burn}</div> : null}
       {account.last_error ? <div className="card-error">{account.last_error}</div> : null}
       <div className="card-foot">
         <span>{account.enabled ? `更新于 ${fmtAgo(account.snapshot_at)}` : '已停用，不会抓取'}</span>

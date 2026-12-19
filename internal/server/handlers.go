@@ -279,7 +279,17 @@ func (s *Server) apiSummary(w http.ResponseWriter, r *http.Request) {
 	firing, _ := s.st.FiringCount()
 	var totalUSD, totalCNY float64
 	walletCount := 0
-	for _, a := range accounts {
+	for i := range accounts {
+		a := &accounts[i]
+		// Attach the 24-hour burn rate so the dashboard can show how fast
+		// a balance is being spent and how long it will last.
+		if perHour, err := s.st.SpendWindow(a.ID, 24); err == nil && perHour != nil && *perHour > 0 {
+			a.BurnPerHourUSD = perHour
+			if a.RemainingUSD != nil {
+				left := *a.RemainingUSD / *perHour
+				a.HoursLeft = &left
+			}
+		}
 		if a.RemainingUSD != nil && a.Kind == provider.KindWallet {
 			totalUSD += *a.RemainingUSD
 			walletCount++

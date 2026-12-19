@@ -51,6 +51,8 @@ export interface AccountView extends Account {
   cny_rate: number | null;
   remaining_cny: number | null;
   snapshot_error: string;
+  burn_per_hour_usd: number | null;
+  hours_left: number | null;
 }
 
 export interface AccountInput {

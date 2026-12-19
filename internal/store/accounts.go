@@ -82,6 +82,11 @@ type AccountView struct {
 	CNYRate       *float64 `json:"cny_rate"`
 	RemainingCNY  *float64 `json:"remaining_cny"`
 	SnapshotError string   `json:"snapshot_error"`
+	// BurnPerHourUSD is the average hourly spend over the last 24 hours.
+	// Nil when there is no usable history yet.
+	BurnPerHourUSD *float64 `json:"burn_per_hour_usd"`
+	// HoursLeft estimates how long the current balance lasts at that rate.
+	HoursLeft *float64 `json:"hours_left"`
 }
 
 func normalizeAccount(in *AccountInput) error {
