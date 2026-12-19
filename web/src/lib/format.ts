@@ -70,3 +70,17 @@ export function hostOf(url: string): string {
     return url;
   }
 }
+
+const RULE_LABELS: Record<string, string> = {
+  low_balance: '余额不足',
+  burn_rate: '即将耗尽',
+  fetch_fail: '抓取失败',
+  auth_fail: '凭据失效',
+};
+
+// burn_hours_<n> is one rule per configured threshold, so its label carries
+// the number instead of a fixed name.
+export function ruleLabel(rule: string): string {
+  if (rule.startsWith('burn_hours_')) return `${rule.slice('burn_hours_'.length)} 小时内用完`;
+  return RULE_LABELS[rule] ?? rule;
+}

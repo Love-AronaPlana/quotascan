@@ -3,16 +3,9 @@ import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button, Notice, Skeleton } from '../components/ui';
 import { KIND_LABEL, PROVIDER_LABEL } from '../components/AccountCard';
 import { errText } from '../lib/api';
-import { fmtAgo, fmtCNY, fmtInt, fmtTime, fmtUSD } from '../lib/format';
+import { fmtAgo, fmtCNY, fmtInt, fmtTime, fmtUSD, ruleLabel } from '../lib/format';
 import { useStatus, useSummary } from '../lib/queries';
 import type { Currency } from '../types';
-
-const RULE_LABEL: Record<string, string> = {
-  low_balance: '余额不足',
-  burn_rate: '即将耗尽',
-  fetch_fail: '抓取失败',
-  auth_fail: '凭据失效',
-};
 
 function amount(remainingUSD: number | null, remainingCNY: number | null, kind: string,
   currency: Currency): { main: string; alt: string } {
@@ -128,7 +121,7 @@ export function Status() {
                 {data.alerts.map((al, i) => (
                   <tr key={`${al.account_name}-${al.rule}-${i}`}>
                     <td>{al.account_name}</td>
-                    <td><span className="pill pill-danger">{RULE_LABEL[al.rule] ?? al.rule}</span></td>
+                    <td><span className="pill pill-danger">{ruleLabel(al.rule)}</span></td>
                     <td>{al.message}</td>
                     <td className="num" title={fmtAgo(al.started_at)}>{fmtTime(al.started_at)}</td>
                   </tr>

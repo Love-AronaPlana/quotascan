@@ -5,17 +5,10 @@ import { AccountCard } from '../components/AccountCard';
 import { AccountDialog } from '../components/AccountDialog';
 import { Button, EmptyState, Notice, Segmented, Skeleton } from '../components/ui';
 import { api, errText } from '../lib/api';
-import { fmtCNY, fmtTime, fmtUSD, hostOf } from '../lib/format';
+import { fmtCNY, fmtTime, fmtUSD, hostOf, ruleLabel } from '../lib/format';
 import { useAlerts, useInvalidateAccount, useSummary } from '../lib/queries';
 import { toast } from '../lib/toast';
 import type { AccountView } from '../types';
-
-export const RULE_LABEL: Record<string, string> = {
-  low_balance: '余额不足',
-  burn_rate: '即将耗尽',
-  fetch_fail: '抓取失败',
-  auth_fail: '凭据失效',
-};
 
 function Stat({ label, value, sub, small }: { label: string; value: string; sub: string; small?: boolean }) {
   return (
@@ -203,7 +196,7 @@ export function Dashboard() {
                     <a href={`/accounts/${alert.account_id}`}>{alert.account_name}</a>
                   </td>
                   <td>
-                    <span className="pill pill-danger">{RULE_LABEL[alert.rule] ?? alert.rule}</span>
+                    <span className="pill pill-danger">{ruleLabel(alert.rule)}</span>
                   </td>
                   <td>{alert.message}</td>
                   <td className="num">{fmtTime(alert.started_at)}</td>
