@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -411,9 +412,21 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 
 	// Every rule gets an explicit verdict on every evaluation. A branch that
 	// produces no input would leave a firing alert that never recovers.
-	var lowBalance, burnRate store.AlertInput
+	var lowBalance store.AlertInput
 	lowBalance.AccountID, lowBalance.Rule = a.ID, store.RuleLowBalance
-	burnRate.AccountID, burnRate.Rule = a.ID, store.RuleBurnRate
+	burnInputs := make([]store.AlertInput, 0, len(settings.BurnAlertHours))
+	for _, hours := range settings.BurnAlertHours {
+		burnInputs = append(burnInputs, store.AlertInput{AccountID: a.ID, Rule: store.BurnRuleName(hours)})
+	}
+	// A threshold removed from settings has no evaluator any more; resolve its
+	// old alert so it cannot stay firing forever.
+	activeBurn := make([]string, 0, len(burnInputs))
+	for _, in := range burnInputs {
+		activeBurn = append(activeBurn, in.Rule)
+	}
+	if err := c.st.ResolveStaleBurnAlerts(a.ID, activeBurn); err != nil {
+		c.log.Error("resolve stale burn alerts", "account", a.ID, "err", err)
+	}
 
 	if bal != nil && bal.Remaining != nil && bal.Unit == "USD" &&
 		(bal.Kind == provider.KindWallet || bal.Kind == provider.KindSubscription) {
@@ -431,25 +444,35 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 			lowBalance.Message = fmt.Sprintf("余额已恢复为 $%.2f", remaining)
 		}
 
-		// Burn rate from the hourly rollup over the last 24 hours.
+		// One alert per configured threshold, all driven by the same 24-hour
+		// burn rate. Every threshold gets a verdict on every evaluation, so a
+		// recovered one is cleared even while another stays firing.
 		if perHour, err := c.st.SpendWindow(a.ID, 24); err == nil && perHour != nil && *perHour > 0 {
 			hoursLeft := remaining / *perHour
-			daysLeft := hoursLeft / 24
-			if daysLeft < settings.BurnDays {
-				burnRate.Firing = true
-				burnRate.Message = fmt.Sprintf("按近 24 小时消耗速度（$%.4f/小时），余额约 %.1f 天后用完",
-					*perHour, daysLeft)
-			} else {
-				burnRate.Message = fmt.Sprintf("消耗速度已放缓，预计可用 %.0f 天", daysLeft)
+			for i, limit := range settings.BurnAlertHours {
+				if hoursLeft < limit {
+					burnInputs[i].Firing = true
+					burnInputs[i].Message = fmt.Sprintf(
+						"按近 24 小时消耗速度（$%.4f/小时），余额约 %s后用完，低于 %s 小时阈值",
+						*perHour, humanHours(hoursLeft), trimHours(limit))
+				} else {
+					burnInputs[i].Message = fmt.Sprintf("预计可用 %s，未低于 %s 小时阈值",
+						humanHours(hoursLeft), trimHours(limit))
+				}
 			}
 		} else {
-			burnRate.Message = "没有足够的消耗记录"
+			for i := range burnInputs {
+				burnInputs[i].Message = "没有足够的消耗记录"
+			}
 		}
 	} else {
 		lowBalance.Message = "当前没有可判定的余额"
-		burnRate.Message = "当前没有可判定的余额"
+		for i := range burnInputs {
+			burnInputs[i].Message = "当前没有可判定的余额"
+		}
 	}
-	inputs = append(inputs, lowBalance, burnRate)
+	inputs = append(inputs, lowBalance)
+	inputs = append(inputs, burnInputs...)
 
 	for _, in := range inputs {
 		decision, err := c.st.EvaluateAlert(in, int64(settings.AlertCooldown), settings.NotifyRecover)
@@ -560,7 +583,22 @@ func (c *Collector) buildEvent(a store.Account, al store.Alert, severity string,
 	return ev
 }
 
+func humanHours(h float64) string {
+	if h >= 48 {
+		return fmt.Sprintf("%.1f 天", h/24)
+	}
+	return fmt.Sprintf("%.1f 小时", h)
+}
+
+func trimHours(h float64) string { return strconv.FormatFloat(h, 'f', -1, 64) }
+
 func alertTitle(rule string, resolved bool) string {
+	if hours, ok := store.BurnRuleHours(rule); ok {
+		if resolved {
+			return "预计可用时长已恢复"
+		}
+		return fmt.Sprintf("余额预计 %s 小时内用完", trimHours(hours))
+	}
 	if resolved {
 		switch rule {
 		case store.RuleLowBalance:

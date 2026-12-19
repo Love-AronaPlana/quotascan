@@ -56,10 +56,14 @@ function GeneralTab() {
   const formRef = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
   const [notifyRecover, setNotifyRecover] = useState(true);
+  const [burnHours, setBurnHours] = useState<number[]>([]);
   const [inlineError, setInlineError] = useState('');
 
   useEffect(() => {
-    if (settings.data) setNotifyRecover(settings.data.notify_recover);
+    if (settings.data) {
+      setNotifyRecover(settings.data.notify_recover);
+      setBurnHours(Array.isArray(settings.data.burn_alert_hours) ? settings.data.burn_alert_hours : []);
+    }
   }, [settings.data]);
 
   if (settings.isPending) {
@@ -101,7 +105,7 @@ function GeneralTab() {
       default_fx: num('default_fx'),
       http_timeout: num('http_timeout'),
       low_balance: num('low_balance'),
-      burn_days: num('burn_days'),
+      burn_alert_hours: burnHours,
       fail_streak: num('fail_streak'),
       alert_cooldown: num('alert_cooldown'),
       notify_recover: notifyRecover,
@@ -109,6 +113,18 @@ function GeneralTab() {
       retention_hourly_days: num('retention_hourly_days'),
     };
     setInlineError('');
+    if (burnHours.length < 1 || burnHours.length > 20) {
+      setInlineError('剩余时长告警至少保留一个阈值，最多 20 个');
+      return;
+    }
+    if (burnHours.some((hours) => !Number.isFinite(hours) || hours <= 0 || hours > 87600)) {
+      setInlineError('剩余时长阈值需要是大于 0 且不超过 87600 的小时数');
+      return;
+    }
+    if (new Set(burnHours.map((hours) => String(hours))).size !== burnHours.length) {
+      setInlineError('剩余时长阈值不能重复');
+      return;
+    }
     save.mutate(body, {
       onSuccess: () => {
         setDirty(false);
@@ -192,17 +208,61 @@ function GeneralTab() {
           defaultValue={s.low_balance}
           hint="账号可以单独覆盖"
         />
-        <TextField
-          label="预计耗尽天数"
-          name="burn_days"
-          type="number"
-          min="0.1"
-          max={3650}
-          step="0.1"
-          required
-          defaultValue={s.burn_days}
-          hint="按近 24 小时消耗速度估算，低于这个天数就告警"
-        />
+        <div className="field field-wide">
+          <label className="field-label">剩余时长告警（小时）</label>
+          <div className="burn-hours">
+            {burnHours.map((hours, index) => (
+              <div className="burn-hour-row" key={index}>
+                <input
+                  className="input"
+                  type="number"
+                  min="0.1"
+                  max={87600}
+                  step="0.1"
+                  required
+                  value={hours}
+                  aria-label={`剩余时长阈值 ${index + 1}（小时）`}
+                  onChange={(event) => {
+                    const next = [...burnHours];
+                    next[index] = Number(event.target.value);
+                    setBurnHours(next);
+                    setDirty(true);
+                  }}
+                />
+                <span className="burn-hour-unit">小时</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`删除阈值 ${index + 1}`}
+                  disabled={burnHours.length <= 1}
+                  onClick={() => {
+                    setBurnHours(burnHours.filter((_, i) => i !== index));
+                    setDirty(true);
+                  }}
+                >
+                  <Trash2 size={14} />
+                </Button>
+              </div>
+            ))}
+          </div>
+          <div className="burn-hours-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setBurnHours([...burnHours, 24]);
+                setDirty(true);
+              }}
+            >
+              <Plus size={14} /> 添加阈值
+            </Button>
+          </div>
+          <span className="field-hint">
+            按近 24 小时消耗速度估算，剩余时长低于任一阈值就告警；可配置多个，例如 72、24、6 小时。
+          </span>
+        </div>
         <TextField
           label="连续失败几次后告警"
           name="fail_streak"

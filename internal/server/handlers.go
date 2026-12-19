@@ -530,7 +530,12 @@ func (s *Server) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 		s.col.Wake()
 	}
 	s.log.Info("settings saved", "by", sessionFrom(r).Username)
-	writeJSON(w, http.StatusOK, map[string]any{"settings": in})
+	saved, err := s.st.LoadSettings()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"settings": in})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": saved})
 }
 
 func (s *Server) apiChannels(w http.ResponseWriter, r *http.Request) {

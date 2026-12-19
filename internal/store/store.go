@@ -211,6 +211,15 @@ var migrations = []migration{
 		// dies mid-delivery cannot silence an alert forever.
 		`ALTER TABLE alerts ADD COLUMN claimed_at INTEGER`,
 	}},
+	{4, []string{
+		// burn_rate was a single day threshold. It is replaced by one rule per
+		// configured burn_hours_* threshold. Resolve the old rows once so they
+		// do not stay "firing" forever with no evaluator behind them.
+		`UPDATE alerts SET state = 'resolved',
+			resolved_at = CAST(strftime('%s','now') AS INTEGER),
+			message = '已改为多档剩余时长告警'
+			WHERE rule = 'burn_rate' AND state = 'firing'`,
+	}},
 }
 
 func (s *Store) migrate() error {

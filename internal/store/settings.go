@@ -3,17 +3,22 @@ package store
 import (
 	"errors"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 // Setting keys.
 const (
-	KeySiteTitle           = "site_title"
-	KeyDisplayCurrency     = "display_currency"
-	KeyDefaultInterval     = "default_interval"
-	KeyDefaultFX           = "default_fx"
-	KeyLowBalance          = "low_balance"
+	KeySiteTitle       = "site_title"
+	KeyDisplayCurrency = "display_currency"
+	KeyDefaultInterval = "default_interval"
+	KeyDefaultFX       = "default_fx"
+	KeyLowBalance      = "low_balance"
+	KeyBurnAlertHours  = "burn_alert_hours"
+	// KeyBurnDays is the legacy single threshold in days. It is still read as
+	// a fallback for databases written by older builds and written back as the
+	// smallest configured threshold, so an older binary keeps alerting.
 	KeyBurnDays            = "burn_days"
 	KeyFailStreak          = "fail_streak"
 	KeyAlertCooldown       = "alert_cooldown"
@@ -29,6 +34,7 @@ var settingDefaults = map[string]string{
 	KeyDefaultInterval:     "600",
 	KeyDefaultFX:           "7.20",
 	KeyLowBalance:          "20",
+	KeyBurnAlertHours:      "72,6",
 	KeyBurnDays:            "3",
 	KeyFailStreak:          "3",
 	KeyAlertCooldown:       "21600",
@@ -40,18 +46,18 @@ var settingDefaults = map[string]string{
 
 // Settings is the hot-reloadable configuration edited from the dashboard.
 type Settings struct {
-	SiteTitle           string  `json:"site_title"`
-	DisplayCurrency     string  `json:"display_currency"`
-	DefaultInterval     int     `json:"default_interval"`
-	DefaultFX           float64 `json:"default_fx"`
-	LowBalance          float64 `json:"low_balance"`
-	BurnDays            float64 `json:"burn_days"`
-	FailStreak          int     `json:"fail_streak"`
-	AlertCooldown       int     `json:"alert_cooldown"`
-	NotifyRecover       bool    `json:"notify_recover"`
-	RetentionDays       int     `json:"retention_days"`
-	RetentionHourlyDays int     `json:"retention_hourly_days"`
-	HTTPTimeout         int     `json:"http_timeout"`
+	SiteTitle           string    `json:"site_title"`
+	DisplayCurrency     string    `json:"display_currency"`
+	DefaultInterval     int       `json:"default_interval"`
+	DefaultFX           float64   `json:"default_fx"`
+	LowBalance          float64   `json:"low_balance"`
+	BurnAlertHours      []float64 `json:"burn_alert_hours"`
+	FailStreak          int       `json:"fail_streak"`
+	AlertCooldown       int       `json:"alert_cooldown"`
+	NotifyRecover       bool      `json:"notify_recover"`
+	RetentionDays       int       `json:"retention_days"`
+	RetentionHourlyDays int       `json:"retention_hourly_days"`
+	HTTPTimeout         int       `json:"http_timeout"`
 }
 
 // LoadSettings reads the settings, filling gaps with defaults. Unknown keys in
@@ -73,6 +79,7 @@ func (s *Store) LoadSettings() (Settings, error) {
 		return defaultSettings(), err
 	}
 	defer rows.Close()
+	stored := make(map[string]bool, len(settingDefaults))
 	for rows.Next() {
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
@@ -80,10 +87,20 @@ func (s *Store) LoadSettings() (Settings, error) {
 		}
 		if _, ok := settingDefaults[k]; ok {
 			raw[k] = v
+			stored[k] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return defaultSettings(), err
+	}
+	// Databases written before burn_alert_hours only have burn_days. Convert
+	// that single day threshold into the new hour list once, so an upgrade
+	// keeps the operator's value instead of silently resetting it.
+	if !stored[KeyBurnAlertHours] && stored[KeyBurnDays] {
+		if days := atof(raw[KeyBurnDays], 0); days > 0 {
+			raw[KeyBurnAlertHours] = formatBurnHours([]float64{days * 24})
+			stored[KeyBurnAlertHours] = true
+		}
 	}
 	out := settingsFromRaw(raw)
 	// A value that was replaced by its default is a problem the operator
@@ -103,7 +120,7 @@ func defaultSettings() Settings {
 		DefaultInterval:     600,
 		DefaultFX:           7.2,
 		LowBalance:          20,
-		BurnDays:            3,
+		BurnAlertHours:      []float64{72, 6},
 		FailStreak:          3,
 		AlertCooldown:       21600,
 		NotifyRecover:       true,
@@ -128,7 +145,7 @@ func settingsFromRaw(raw map[string]string) Settings {
 	out.DefaultFX = sanitize(atof(raw[KeyDefaultFX], 0), inRangeF(0, 1000), def.DefaultFX)
 	out.LowBalance = sanitize(atof(raw[KeyLowBalance], -1),
 		func(v float64) bool { return v >= 0 && v <= 1e9 }, def.LowBalance)
-	out.BurnDays = sanitize(atof(raw[KeyBurnDays], 0), inRangeF(0, 3650), def.BurnDays)
+	out.BurnAlertHours = parseBurnHours(raw[KeyBurnAlertHours], def.BurnAlertHours)
 	out.FailStreak = sanitize(atoi(raw[KeyFailStreak], 0), inRange(1, 100), def.FailStreak)
 	out.AlertCooldown = sanitize(atoi(raw[KeyAlertCooldown], 0), inRange(60, 604800), def.AlertCooldown)
 	out.NotifyRecover = raw[KeyNotifyRecover] == "true"
@@ -175,8 +192,19 @@ func (s Settings) Validate() error {
 	if s.LowBalance < 0 || s.LowBalance > 1e9 {
 		return errors.New("低余额阈值不能为负数")
 	}
-	if s.BurnDays <= 0 || s.BurnDays > 3650 {
-		return errors.New("预计耗尽天数需要在 0 到 3650 之间")
+	if len(s.BurnAlertHours) < 1 || len(s.BurnAlertHours) > 20 {
+		return errors.New("剩余时长告警需要 1 到 20 个阈值")
+	}
+	seenHours := make(map[string]bool, len(s.BurnAlertHours))
+	for _, h := range s.BurnAlertHours {
+		if !(h > 0 && h <= 87600) {
+			return errors.New("剩余时长阈值需要大于 0 且不超过 87600 小时")
+		}
+		key := strconv.FormatFloat(h, 'f', -1, 64)
+		if seenHours[key] {
+			return errors.New("剩余时长阈值不能重复")
+		}
+		seenHours[key] = true
 	}
 	if s.FailStreak < 1 || s.FailStreak > 100 {
 		return errors.New("连续失败次数需要在 1 到 100 之间")
@@ -198,16 +226,22 @@ func (s Settings) Validate() error {
 
 // SaveSettings validates and stores every setting in one transaction.
 func (s *Store) SaveSettings(v Settings) error {
+	// Normalize before validation: duplicate or unsorted thresholds are
+	// harmless edits from a hand-written API call and should be stored in one
+	// canonical order rather than rejected.
+	v.BurnAlertHours = normalizeBurnHours(v.BurnAlertHours)
 	if err := v.Validate(); err != nil {
 		return err
 	}
+	hours := v.BurnAlertHours
 	pairs := map[string]string{
 		KeySiteTitle:           strings.TrimSpace(v.SiteTitle),
 		KeyDisplayCurrency:     v.DisplayCurrency,
 		KeyDefaultInterval:     strconv.Itoa(v.DefaultInterval),
 		KeyDefaultFX:           strconv.FormatFloat(v.DefaultFX, 'f', -1, 64),
 		KeyLowBalance:          strconv.FormatFloat(v.LowBalance, 'f', -1, 64),
-		KeyBurnDays:            strconv.FormatFloat(v.BurnDays, 'f', -1, 64),
+		KeyBurnAlertHours:      formatBurnHours(hours),
+		KeyBurnDays:            strconv.FormatFloat(hours[len(hours)-1]/24, 'f', -1, 64),
 		KeyFailStreak:          strconv.Itoa(v.FailStreak),
 		KeyAlertCooldown:       strconv.Itoa(v.AlertCooldown),
 		KeyNotifyRecover:       strconv.FormatBool(v.NotifyRecover),
@@ -238,6 +272,64 @@ func atoi(s string, fallback int) int {
 	return n
 }
 
+// parseBurnHours accepts a comma/space separated list of hour thresholds. It
+// keeps only positive finite values, drops duplicates, sorts descending and
+// caps the list so a hand-edited row cannot create an unbounded number of
+// alert rules. An unusable value falls back to the supplied defaults.
+func parseBurnHours(raw string, fallback []float64) []float64 {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	})
+	out := make([]float64, 0, len(fields))
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		v, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+		if err != nil || !(v > 0) || v > 87600 {
+			continue
+		}
+		key := strconv.FormatFloat(v, 'f', -1, 64)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, v)
+	}
+	if len(out) == 0 {
+		return append([]float64(nil), fallback...)
+	}
+	return normalizeBurnHours(out)
+}
+
+// normalizeBurnHours sorts descending, removes duplicates and caps the list.
+func normalizeBurnHours(in []float64) []float64 {
+	out := make([]float64, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		if !(v > 0) || v > 87600 {
+			continue
+		}
+		key := strconv.FormatFloat(v, 'f', -1, 64)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, v)
+	}
+	sort.Sort(sort.Reverse(sort.Float64Slice(out)))
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	return out
+}
+
+func formatBurnHours(in []float64) string {
+	parts := make([]string, 0, len(in))
+	for _, v := range in {
+		parts = append(parts, strconv.FormatFloat(v, 'f', -1, 64))
+	}
+	return strings.Join(parts, ",")
+}
+
 func atof(s string, fallback float64) float64 {
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil {
@@ -263,7 +355,16 @@ func replacedKeys(raw map[string]string) []string {
 	check(KeyDefaultFX, inRangeF(0, 1000)(atof(raw[KeyDefaultFX], 0)))
 	low := atof(raw[KeyLowBalance], -1)
 	check(KeyLowBalance, low >= 0 && low <= 1e9)
-	check(KeyBurnDays, inRangeF(0, 3650)(atof(raw[KeyBurnDays], 0)))
+	burnOK := false
+	for _, f := range strings.FieldsFunc(raw[KeyBurnAlertHours], func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '	' || r == '\n'
+	}) {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(f), 64); err == nil && v > 0 && v <= 87600 {
+			burnOK = true
+			break
+		}
+	}
+	check(KeyBurnAlertHours, burnOK)
 	check(KeyFailStreak, inRange(1, 100)(atoi(raw[KeyFailStreak], 0)))
 	check(KeyAlertCooldown, inRange(60, 604800)(atoi(raw[KeyAlertCooldown], 0)))
 	retention := atoi(raw[KeyRetentionDays], 0)

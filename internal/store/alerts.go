@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 )
 
 // Alert rules.
@@ -11,7 +13,29 @@ const (
 	RuleBurnRate   = "burn_rate"
 	RuleFetchFail  = "fetch_fail"
 	RuleAuthFail   = "auth_fail"
+
+	// burnRulePrefix names one alert per configured remaining-hours threshold,
+	// e.g. burn_hours_72 and burn_hours_6. Separate rule keys keep the firing
+	// and recovery state of every threshold independent.
+	burnRulePrefix = "burn_hours_"
 )
+
+// BurnRuleName returns the stable rule key for a remaining-hours threshold.
+func BurnRuleName(hours float64) string {
+	return burnRulePrefix + strconv.FormatFloat(hours, 'f', -1, 64)
+}
+
+// BurnRuleHours parses a burn_hours_<n> rule key.
+func BurnRuleHours(rule string) (float64, bool) {
+	if !strings.HasPrefix(rule, burnRulePrefix) {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimPrefix(rule, burnRulePrefix), 64)
+	if err != nil || !(v > 0) {
+		return 0, false
+	}
+	return v, true
+}
 
 // Alert states.
 const (
@@ -215,5 +239,22 @@ func (s *Store) ResolveAlertsForAccount(accountID int64) error {
 	_, err := s.db.Exec(`UPDATE alerts SET state = ?, resolved_at = ?
 		WHERE account_id = ? AND state = ?`,
 		AlertResolved, Now(), accountID, AlertFiring)
+	return err
+}
+
+// ResolveStaleBurnAlerts clears firing burn_hours_* alerts whose threshold is no
+// longer configured. Removing a threshold from settings must not leave an
+// alert that can never recover. active lists the rule keys evaluated now.
+func (s *Store) ResolveStaleBurnAlerts(accountID int64, active []string) error {
+	q := `UPDATE alerts SET state = ?, resolved_at = ?, message = ?
+		WHERE account_id = ? AND state = ? AND substr(rule, 1, 11) = 'burn_hours_'`
+	args := []any{AlertResolved, Now(), "该阈值已从设置中移除", accountID, AlertFiring}
+	if len(active) > 0 {
+		q += ` AND rule NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(active)), ",") + `)`
+		for _, rule := range active {
+			args = append(args, rule)
+		}
+	}
+	_, err := s.db.Exec(q, args...)
 	return err
 }

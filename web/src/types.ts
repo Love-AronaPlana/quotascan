@@ -121,7 +121,7 @@ export interface Settings {
   default_interval: number;
   default_fx: number;
   low_balance: number;
-  burn_days: number;
+  burn_alert_hours: number[];
   fail_streak: number;
   alert_cooldown: number;
   notify_recover: boolean;
