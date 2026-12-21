@@ -53,6 +53,12 @@ type Collector struct {
 	running map[int64]bool
 	wake    chan struct{}
 	slots   chan struct{}
+	// confirm counts how many evaluations in a row disagree with the stored
+	// state of one rule, keyed by account and rule. It lives in memory on
+	// purpose: after a restart one extra evaluation is needed, which costs a
+	// single poll and nothing else.
+	confirmMu sync.Mutex
+	confirm   map[string]int
 	// sessions keeps the short-lived panel sessions of the adapters, one
 	// entry per account, so a panel login is not repeated on every poll.
 	sessions sync.Map // account id -> *sync.Map
@@ -71,6 +77,7 @@ func New(st *store.Store, hub *events.Hub, log *slog.Logger, userAgent, publicUR
 		transport:    netguard.NewTransport(allowPrivate),
 		allowPrivate: allowPrivate,
 		running:      make(map[int64]bool),
+		confirm:      make(map[string]int),
 		wake:         make(chan struct{}, 1),
 		slots:        make(chan struct{}, maxFetchWorkers),
 	}
@@ -412,6 +419,34 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 
 	// Every rule gets an explicit verdict on every evaluation. A branch that
 	// produces no input would leave a firing alert that never recovers.
+	states, err := c.st.AlertStates(a.ID)
+	if err != nil {
+		// The stored state is what a change is confirmed against, so without
+		// it every noisy sample could flip the state. Skip the threshold
+		// rules for this round and let them keep their last state.
+		c.log.Error("read alert states", "account", a.ID, "err", err)
+	}
+	band := float64(settings.RecoverBandPct) / 100
+	confirm := settings.RecoverConfirm
+	if confirm < 1 {
+		confirm = 1
+	}
+	// A threshold rule fires below its threshold and only clears once the
+	// metric is above the threshold plus the recovery band. A value inside
+	// the band keeps whatever state it has, which is what stops the constant
+	// fire/recover churn when the metric hovers on the line.
+	judge := func(rule string, threshold, value float64) (firing bool, recoverLine float64) {
+		recoverLine = threshold * (1 + band)
+		current := states[rule] == store.AlertFiring
+		want := current
+		if current {
+			want = !(value >= recoverLine)
+		} else {
+			want = value < threshold
+		}
+		return c.settle(a.ID, rule, current, want, confirm), recoverLine
+	}
+
 	var lowBalance store.AlertInput
 	lowBalance.AccountID, lowBalance.Rule = a.ID, store.RuleLowBalance
 	burnInputs := make([]store.AlertInput, 0, len(settings.BurnAlertHours))
@@ -436,11 +471,16 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 			threshold = *a.LowBalance
 		}
 		rate := c.cnyRate(a, settings, bal)
-		if remaining < threshold {
-			lowBalance.Firing = true
+		firing, recoverLine := judge(store.RuleLowBalance, threshold, remaining)
+		lowBalance.Firing = firing
+		switch {
+		case firing && remaining < threshold:
 			lowBalance.Message = fmt.Sprintf("余额 $%.2f（约 ¥%.2f）低于阈值 $%.2f",
 				remaining, remaining*rate, threshold)
-		} else {
+		case firing:
+			lowBalance.Message = fmt.Sprintf("余额 $%.2f 已高于阈值 $%.2f，但未到恢复线 $%.2f，继续保持告警",
+				remaining, threshold, recoverLine)
+		default:
 			lowBalance.Message = fmt.Sprintf("余额已恢复为 $%.2f", remaining)
 		}
 
@@ -450,12 +490,17 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 		if perHour, err := c.st.SpendWindow(a.ID, 24); err == nil && perHour != nil && *perHour > 0 {
 			hoursLeft := remaining / *perHour
 			for i, limit := range settings.BurnAlertHours {
-				if hoursLeft < limit {
-					burnInputs[i].Firing = true
+				burnInputs[i].Firing, recoverLine = judge(burnInputs[i].Rule, limit, hoursLeft)
+				switch {
+				case burnInputs[i].Firing && hoursLeft < limit:
 					burnInputs[i].Message = fmt.Sprintf(
 						"按近 24 小时消耗速度（$%.4f/小时），余额约 %s后用完，低于 %s 小时阈值",
 						*perHour, humanHours(hoursLeft), trimHours(limit))
-				} else {
+				case burnInputs[i].Firing:
+					burnInputs[i].Message = fmt.Sprintf(
+						"预计可用 %s，已高于 %s 小时阈值但未到恢复线 %s 小时，继续保持告警",
+						humanHours(hoursLeft), trimHours(limit), trimHours(recoverLine))
+				default:
 					burnInputs[i].Message = fmt.Sprintf("预计可用 %s，未低于 %s 小时阈值",
 						humanHours(hoursLeft), trimHours(limit))
 				}
@@ -503,6 +548,28 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 			c.log.Error("release alert claim", "account", a.ID, "rule", in.Rule, "err", err)
 		}
 	}
+}
+
+// settle applies the confirmation window to one rule. A verdict that differs
+// from the stored state is only accepted once it has been seen need times in
+// a row, so one noisy sample neither raises nor clears an alert.
+func (c *Collector) settle(accountID int64, rule string, current, want bool, need int) bool {
+	key := strconv.FormatInt(accountID, 10) + "|" + rule
+	c.confirmMu.Lock()
+	if want == current {
+		delete(c.confirm, key)
+		c.confirmMu.Unlock()
+		return current
+	}
+	n := c.confirm[key] + 1
+	if n < need {
+		c.confirm[key] = n
+		c.confirmMu.Unlock()
+		return current
+	}
+	delete(c.confirm, key)
+	c.confirmMu.Unlock()
+	return want
 }
 
 // dispatch sends one alert to every enabled channel that accepts it. It

@@ -198,6 +198,25 @@ func (s *Store) ReleaseClaim(accountID int64, rule string) error {
 	return err
 }
 
+// AlertStates returns the stored state of every rule of one account, keyed by
+// rule. A rule without a row is absent, which means it has never fired.
+func (s *Store) AlertStates(accountID int64) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT rule, state FROM alerts WHERE account_id = ?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var rule, state string
+		if err := rows.Scan(&rule, &state); err != nil {
+			return nil, err
+		}
+		out[rule] = state
+	}
+	return out, rows.Err()
+}
+
 // ListAlerts returns alerts, firing ones first, then the most recent.
 func (s *Store) ListAlerts(onlyFiring bool) ([]Alert, error) {
 	q := `SELECT a.id, a.account_id, ac.name, a.rule, a.state, a.message, a.started_at,

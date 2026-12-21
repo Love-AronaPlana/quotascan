@@ -125,6 +125,8 @@ export interface Settings {
   fail_streak: number;
   alert_cooldown: number;
   notify_recover: boolean;
+  recover_band_pct: number;
+  recover_confirm: number;
   retention_days: number;
   retention_hourly_days: number;
   http_timeout: number;

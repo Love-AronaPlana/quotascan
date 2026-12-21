@@ -109,6 +109,8 @@ function GeneralTab() {
       fail_streak: num('fail_streak'),
       alert_cooldown: num('alert_cooldown'),
       notify_recover: notifyRecover,
+      recover_band_pct: num('recover_band_pct'),
+      recover_confirm: num('recover_confirm'),
       retention_days: num('retention_days'),
       retention_hourly_days: num('retention_hourly_days'),
     };
@@ -282,6 +284,28 @@ function GeneralTab() {
           step={1}
           required
           defaultValue={s.alert_cooldown}
+        />
+        <TextField
+          label="恢复余量（%）"
+          name="recover_band_pct"
+          type="number"
+          min={0}
+          max={50}
+          step={1}
+          required
+          defaultValue={s.recover_band_pct}
+          hint="恢复线 = 阈值 ×（1 + 余量）。默认 10% 时，6 小时阈值要回到 6.6 小时以上才算恢复，两者之间保持原状态不发消息"
+        />
+        <TextField
+          label="恢复需连续确认几次采集"
+          name="recover_confirm"
+          type="number"
+          min={1}
+          max={10}
+          step={1}
+          required
+          defaultValue={s.recover_confirm}
+          hint="默认 2 次，按轮询间隔计算，10 分钟采集即需连续 20 分钟满足条件，防止一次抖动翻转状态"
         />
         <SwitchField
           label="告警恢复时也发送通知"

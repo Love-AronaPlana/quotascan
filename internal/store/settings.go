@@ -19,10 +19,19 @@ const (
 	// KeyBurnDays is the legacy single threshold in days. It is still read as
 	// a fallback for databases written by older builds and written back as the
 	// smallest configured threshold, so an older binary keeps alerting.
-	KeyBurnDays            = "burn_days"
-	KeyFailStreak          = "fail_streak"
-	KeyAlertCooldown       = "alert_cooldown"
-	KeyNotifyRecover       = "notify_recover"
+	KeyBurnDays      = "burn_days"
+	KeyFailStreak    = "fail_streak"
+	KeyAlertCooldown = "alert_cooldown"
+	KeyNotifyRecover = "notify_recover"
+	// KeyRecoverBandPct is the dead band around every threshold: a firing
+	// alert is only cleared once the metric is that much above the threshold,
+	// so a value that hovers right on the line cannot flip the state and send
+	// a recovery message every few polls.
+	KeyRecoverBandPct = "recover_band_pct"
+	// KeyRecoverConfirm is how many consecutive evaluations must agree before
+	// a state change is applied. One noisy sample on either side of the band
+	// must not raise or clear an alert.
+	KeyRecoverConfirm      = "recover_confirm"
 	KeyRetentionDays       = "retention_days"
 	KeyRetentionHourlyDays = "retention_hourly_days"
 	KeyHTTPTimeout         = "http_timeout"
@@ -39,6 +48,8 @@ var settingDefaults = map[string]string{
 	KeyFailStreak:          "3",
 	KeyAlertCooldown:       "21600",
 	KeyNotifyRecover:       "true",
+	KeyRecoverBandPct:      "10",
+	KeyRecoverConfirm:      "2",
 	KeyRetentionDays:       "90",
 	KeyRetentionHourlyDays: "365",
 	KeyHTTPTimeout:         "15",
@@ -55,6 +66,8 @@ type Settings struct {
 	FailStreak          int       `json:"fail_streak"`
 	AlertCooldown       int       `json:"alert_cooldown"`
 	NotifyRecover       bool      `json:"notify_recover"`
+	RecoverBandPct      int       `json:"recover_band_pct"`
+	RecoverConfirm      int       `json:"recover_confirm"`
 	RetentionDays       int       `json:"retention_days"`
 	RetentionHourlyDays int       `json:"retention_hourly_days"`
 	HTTPTimeout         int       `json:"http_timeout"`
@@ -124,6 +137,8 @@ func defaultSettings() Settings {
 		FailStreak:          3,
 		AlertCooldown:       21600,
 		NotifyRecover:       true,
+		RecoverBandPct:      10,
+		RecoverConfirm:      2,
 		RetentionDays:       90,
 		RetentionHourlyDays: 365,
 		HTTPTimeout:         15,
@@ -149,6 +164,8 @@ func settingsFromRaw(raw map[string]string) Settings {
 	out.FailStreak = sanitize(atoi(raw[KeyFailStreak], 0), inRange(1, 100), def.FailStreak)
 	out.AlertCooldown = sanitize(atoi(raw[KeyAlertCooldown], 0), inRange(60, 604800), def.AlertCooldown)
 	out.NotifyRecover = raw[KeyNotifyRecover] == "true"
+	out.RecoverBandPct = sanitize(atoi(raw[KeyRecoverBandPct], 0), inRange(0, 50), def.RecoverBandPct)
+	out.RecoverConfirm = sanitize(atoi(raw[KeyRecoverConfirm], 0), inRange(1, 10), def.RecoverConfirm)
 	out.RetentionDays = sanitize(atoi(raw[KeyRetentionDays], 0), inRange(1, 3650), def.RetentionDays)
 	out.RetentionHourlyDays = sanitize(atoi(raw[KeyRetentionHourlyDays], 0),
 		inRange(out.RetentionDays, 36500), def.RetentionHourlyDays)
@@ -212,6 +229,12 @@ func (s Settings) Validate() error {
 	if s.AlertCooldown < 60 || s.AlertCooldown > 604800 {
 		return errors.New("告警冷却时间需要在 60 到 604800 秒之间")
 	}
+	if s.RecoverBandPct < 0 || s.RecoverBandPct > 50 {
+		return errors.New("恢复余量需要在 0 到 50 之间（百分比）")
+	}
+	if s.RecoverConfirm < 1 || s.RecoverConfirm > 10 {
+		return errors.New("恢复确认次数需要在 1 到 10 之间")
+	}
 	if s.RetentionDays < 1 || s.RetentionDays > 3650 {
 		return errors.New("原始数据保留天数需要在 1 到 3650 之间")
 	}
@@ -245,6 +268,8 @@ func (s *Store) SaveSettings(v Settings) error {
 		KeyFailStreak:          strconv.Itoa(v.FailStreak),
 		KeyAlertCooldown:       strconv.Itoa(v.AlertCooldown),
 		KeyNotifyRecover:       strconv.FormatBool(v.NotifyRecover),
+		KeyRecoverBandPct:      strconv.Itoa(v.RecoverBandPct),
+		KeyRecoverConfirm:      strconv.Itoa(v.RecoverConfirm),
 		KeyRetentionDays:       strconv.Itoa(v.RetentionDays),
 		KeyRetentionHourlyDays: strconv.Itoa(v.RetentionHourlyDays),
 		KeyHTTPTimeout:         strconv.Itoa(v.HTTPTimeout),
@@ -367,6 +392,8 @@ func replacedKeys(raw map[string]string) []string {
 	check(KeyBurnAlertHours, burnOK)
 	check(KeyFailStreak, inRange(1, 100)(atoi(raw[KeyFailStreak], 0)))
 	check(KeyAlertCooldown, inRange(60, 604800)(atoi(raw[KeyAlertCooldown], 0)))
+	check(KeyRecoverBandPct, inRange(0, 50)(atoi(raw[KeyRecoverBandPct], -1)))
+	check(KeyRecoverConfirm, inRange(1, 10)(atoi(raw[KeyRecoverConfirm], 0)))
 	retention := atoi(raw[KeyRetentionDays], 0)
 	check(KeyRetentionDays, inRange(1, 3650)(retention))
 	check(KeyRetentionHourlyDays, inRange(retention, 36500)(atoi(raw[KeyRetentionHourlyDays], 0)))
