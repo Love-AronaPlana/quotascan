@@ -2,15 +2,10 @@ package server
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/Love-AronaPlana/quotascan/internal/provider"
 )
-
-// statusPath is the read-only page opened from a notification. It requires a
-// signed-in session, so a forwarded message never exposes balances.
-const statusPath = "/status"
 
 // statusSnapshot is one account as shown on the status page. It carries no
 // credential, no endpoint and no error detail from upstream.
@@ -138,13 +133,4 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
-}
-
-// StatusLink is only produced when a public URL is configured: a phone must
-// be able to reach it. Opening it still requires signing in.
-func (s *Server) StatusLink() string {
-	if s.cfg.PublicURL == "" {
-		return ""
-	}
-	return strings.TrimRight(s.cfg.PublicURL, "/") + statusPath
 }

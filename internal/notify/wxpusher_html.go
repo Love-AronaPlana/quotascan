@@ -79,14 +79,15 @@ func wxPusherHTML(ev Event) string {
 		b.WriteString(`</table>`)
 	}
 
-	// A link button when the dashboard is reachable. The login is still
-	// required, so a forwarded chat message never exposes balances.
-	if ev.StatusLink != "" {
+	// A link button when the dashboard is reachable. It opens the home
+	// page; the login is still required, so a forwarded chat message never
+	// exposes balances.
+	if ev.Link != "" {
 		b.WriteString(`<div style="margin-top:4px;">`)
-		b.WriteString(`<a href="` + html.EscapeString(ev.StatusLink) + `" `)
+		b.WriteString(`<a href="` + html.EscapeString(ev.Link) + `" `)
 		b.WriteString(`style="display:inline-block;background:` + color)
 		b.WriteString(`;color:#ffffff;text-decoration:none;padding:8px 14px;border-radius:6px;font-weight:500;">`)
-		b.WriteString(`登录查看实时状态</a>`)
+		b.WriteString(`打开控制台</a>`)
 		b.WriteString(`</div>`)
 	}
 

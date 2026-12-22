@@ -37,10 +37,6 @@ type Event struct {
 	At       int64  `json:"at"`
 	Values   []KV   `json:"values,omitempty"`
 	Link     string `json:"link,omitempty"`
-	// StatusLink is the token-protected read-only page with the live
-	// balances. It is a separate field so a channel that renders HTML can
-	// offer a button without exposing the token inside the visible text.
-	StatusLink string `json:"status_link,omitempty"`
 }
 
 // KV is one labelled value shown in the message.

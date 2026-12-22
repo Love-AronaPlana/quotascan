@@ -80,10 +80,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Alert messages carry the read-only status page, which still requires a
-	// signed-in session.
-	col.SetStatusLink(srv.StatusLink())
-
 	// An administrator can be created from the environment on first run.
 	if cfg.AdminPassword != "" {
 		hash, err := auth.HashPassword(cfg.AdminPassword)

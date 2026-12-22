@@ -45,7 +45,6 @@ type Collector struct {
 	log          *slog.Logger
 	userAgent    string
 	publicURL    string
-	statusLink   string
 	transport    *http.Transport
 	allowPrivate bool
 
@@ -106,20 +105,6 @@ func (c *Collector) Wake() {
 	case c.wake <- struct{}{}:
 	default:
 	}
-}
-
-// SetStatusLink installs the read-only status page link that alert messages
-// carry. It is set once at startup and is safe to read from fetch workers.
-func (c *Collector) SetStatusLink(link string) {
-	c.mu.Lock()
-	c.statusLink = link
-	c.mu.Unlock()
-}
-
-func (c *Collector) currentStatusLink() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.statusLink
 }
 
 func (c *Collector) tick(ctx context.Context) {
@@ -632,15 +617,14 @@ func (c *Collector) buildEvent(a store.Account, al store.Alert, severity string,
 		title = name + " · " + title
 	}
 	ev := notify.Event{
-		Title:      title,
-		Body:       al.Message,
-		Severity:   severity,
-		Rule:       al.Rule,
-		Account:    a.Name,
-		Site:       provider.Host(a.BaseURL),
-		At:         time.Now().Unix(),
-		Link:       c.publicURL,
-		StatusLink: c.currentStatusLink(),
+		Title:    title,
+		Body:     al.Message,
+		Severity: severity,
+		Rule:     al.Rule,
+		Account:  a.Name,
+		Site:     provider.Host(a.BaseURL),
+		At:       time.Now().Unix(),
+		Link:     c.publicURL,
 	}
 	if bal != nil && bal.Remaining != nil {
 		ev.Values = append(ev.Values, notify.KV{
@@ -703,13 +687,12 @@ func (c *Collector) TestChannel(ctx context.Context, id int64) error {
 		return err
 	}
 	ev := notify.Event{
-		Title:      "测试通知",
-		Body:       "这是一条来自 QuotaScan 的测试消息，收到说明渠道配置正确。",
-		Severity:   store.SeverityInfo,
-		Rule:       "test",
-		At:         time.Now().Unix(),
-		Link:       c.publicURL,
-		StatusLink: c.currentStatusLink(),
+		Title:    "测试通知",
+		Body:     "这是一条来自 QuotaScan 的测试消息，收到说明渠道配置正确。",
+		Severity: store.SeverityInfo,
+		Rule:     "test",
+		At:       time.Now().Unix(),
+		Link:     c.publicURL,
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

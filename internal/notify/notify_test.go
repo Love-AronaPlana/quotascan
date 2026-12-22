@@ -174,7 +174,7 @@ func TestWxPusherSimplePush(t *testing.T) {
 		store.Channel{Kind: store.ChannelWxPusher},
 		store.ChannelSecrets{Endpoint: srv.URL, Secret: "SPT_abc123"},
 		Event{Title: "余额不足", Body: "低于阈值", Account: "example", At: 1700000000,
-			StatusLink: "https://quota.example.com/status"})
+			Link: "https://quota.example.com/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +195,8 @@ func TestWxPusherSimplePush(t *testing.T) {
 	if payload["contentType"] != float64(2) {
 		t.Fatalf("contentType = %v, want the rich card", payload["contentType"])
 	}
-	if !strings.Contains(content, "登录查看实时状态") {
-		t.Fatalf("card has no status button: %s", content)
+	if !strings.Contains(content, "打开控制台") || !strings.Contains(content, `href="https://quota.example.com/"`) {
+		t.Fatalf("card has no home button: %s", content)
 	}
 }
 
