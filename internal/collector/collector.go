@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -383,7 +384,8 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 				AccountID: a.ID, Rule: store.RuleAuthFail, Firing: true,
 				Message: "凭据被上游拒绝，请更换凭据",
 			})
-			inputs = append(inputs, store.AlertInput{AccountID: a.ID, Rule: store.RuleFetchFail})
+			// Leave fetch_fail untouched: the fetch is failing too, and
+			// resolving it here would send a false "抓取已恢复" message.
 		} else {
 			streak := a.FailStreak + 1
 			firing := streak >= settings.FailStreak
@@ -448,8 +450,15 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 		c.log.Error("resolve stale burn alerts", "account", a.ID, "err", err)
 	}
 
-	if bal != nil && bal.Remaining != nil && bal.Unit == "USD" &&
-		(bal.Kind == provider.KindWallet || bal.Kind == provider.KindSubscription) {
+	// Threshold rules are only judged from a balance fetched just now.
+	// When the fetch failed, or the payload carries no USD balance we can
+	// compare, their alerts keep their last state: missing data is not a
+	// recovery, and resolving them would push a false "已恢复" message while
+	// the site is unreachable or unreadable.
+	freshBalance := fetchErr == nil && bal != nil && bal.Remaining != nil && bal.Unit == "USD" &&
+		(bal.Kind == provider.KindWallet || bal.Kind == provider.KindSubscription)
+
+	if freshBalance {
 		remaining := *bal.Remaining
 		threshold := settings.LowBalance
 		if a.LowBalance != nil {
@@ -468,41 +477,55 @@ func (c *Collector) evaluate(ctx context.Context, a store.Account, settings stor
 		default:
 			lowBalance.Message = fmt.Sprintf("余额已恢复为 $%.2f", remaining)
 		}
+		inputs = append(inputs, lowBalance)
 
 		// One alert per configured threshold, all driven by the same 24-hour
 		// burn rate. Every threshold gets a verdict on every evaluation, so a
 		// recovered one is cleared even while another stays firing.
-		if perHour, err := c.st.SpendWindow(a.ID, 24); err == nil && perHour != nil && *perHour > 0 {
-			hoursLeft := remaining / *perHour
+		perHour, spendErr := c.st.SpendWindow(a.ID, 24)
+		switch {
+		case spendErr != nil:
+			c.log.Error("read spend window", "account", a.ID, "err", spendErr)
+		case perHour == nil:
+			// Fewer than two hourly points: not enough history to judge,
+			// so keep the current state of the burn alerts instead of
+			// clearing them for lack of data.
+			c.log.Debug("keep burn alerts without spend history", "account", a.ID)
+		default:
 			for i, limit := range settings.BurnAlertHours {
-				burnInputs[i].Firing, recoverLine = judge(burnInputs[i].Rule, limit, hoursLeft)
-				switch {
-				case burnInputs[i].Firing && hoursLeft < limit:
-					burnInputs[i].Message = fmt.Sprintf(
-						"按近 24 小时消耗速度（$%.4f/小时），余额约 %s后用完，低于 %s 小时阈值",
-						*perHour, humanHours(hoursLeft), trimHours(limit))
-				case burnInputs[i].Firing:
-					burnInputs[i].Message = fmt.Sprintf(
-						"预计可用 %s，已高于 %s 小时阈值但未到恢复线 %s 小时，继续保持告警",
-						humanHours(hoursLeft), trimHours(limit), trimHours(recoverLine))
-				default:
-					burnInputs[i].Message = fmt.Sprintf("预计可用 %s，未低于 %s 小时阈值",
-						humanHours(hoursLeft), trimHours(limit))
+				if *perHour > 0 {
+					hoursLeft := remaining / *perHour
+					burnInputs[i].Firing, recoverLine = judge(burnInputs[i].Rule, limit, hoursLeft)
+					switch {
+					case burnInputs[i].Firing && hoursLeft < limit:
+						burnInputs[i].Message = fmt.Sprintf(
+							"按近 24 小时消耗速度（$%.4f/小时），余额约 %s后用完，低于 %s 小时阈值",
+							*perHour, humanHours(hoursLeft), trimHours(limit))
+					case burnInputs[i].Firing:
+						burnInputs[i].Message = fmt.Sprintf(
+							"预计可用 %s，已高于 %s 小时阈值但未到恢复线 %s 小时，继续保持告警",
+							humanHours(hoursLeft), trimHours(limit), trimHours(recoverLine))
+					default:
+						burnInputs[i].Message = fmt.Sprintf("预计可用 %s，未低于 %s 小时阈值",
+							humanHours(hoursLeft), trimHours(limit))
+					}
+				} else {
+					// Zero spend over the window means the balance is not
+					// draining, which is a genuine recovery.
+					burnInputs[i].Firing, _ = judge(burnInputs[i].Rule, limit, math.Inf(1))
+					if burnInputs[i].Firing {
+						burnInputs[i].Message = fmt.Sprintf(
+							"近 24 小时没有消耗，已高于 %s 小时阈值但未到恢复确认", trimHours(limit))
+					} else {
+						burnInputs[i].Message = fmt.Sprintf("近 24 小时没有消耗，未低于 %s 小时阈值", trimHours(limit))
+					}
 				}
-			}
-		} else {
-			for i := range burnInputs {
-				burnInputs[i].Message = "没有足够的消耗记录"
+				inputs = append(inputs, burnInputs[i])
 			}
 		}
 	} else {
-		lowBalance.Message = "当前没有可判定的余额"
-		for i := range burnInputs {
-			burnInputs[i].Message = "当前没有可判定的余额"
-		}
+		c.log.Debug("keep threshold alerts without a fresh balance", "account", a.ID)
 	}
-	inputs = append(inputs, lowBalance)
-	inputs = append(inputs, burnInputs...)
 
 	for _, in := range inputs {
 		decision, err := c.st.EvaluateAlert(in, int64(settings.AlertCooldown), settings.NotifyRecover)

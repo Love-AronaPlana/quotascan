@@ -204,3 +204,159 @@ func TestEvaluateFiresEveryCrossedBurnThreshold(t *testing.T) {
 		store.BurnRuleName(6):  false,
 	})
 }
+
+// TestFetchFailureKeepsThresholdAlerts makes sure a failed fetch neither
+// clears a firing balance alert nor sends a recovery, because a missing
+// sample says nothing about the balance.
+func TestFetchFailureKeepsThresholdAlerts(t *testing.T) {
+	key, _ := secretbox.GenerateKey()
+	box, err := secretbox.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "collector.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	a, err := st.CreateAccount(store.AccountInput{
+		Name: "mock", Provider: "newapi", BaseURL: "https://example.invalid",
+		Secret: "sk-test", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := store.Now()
+	for i, usd := range []float64{32, 28, 24} {
+		remaining := usd
+		if _, err := st.InsertSnapshot(store.Snapshot{
+			AccountID: a.ID, At: now - int64(3-i)*3600, OK: true,
+			Kind: provider.KindWallet, RemainingUSD: &remaining,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err := st.LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.LowBalance = 25
+	settings.BurnAlertHours = []float64{6}
+	settings.RecoverBandPct = 10
+	settings.RecoverConfirm = 2
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(st, events.NewHub(1), slog.New(slog.NewTextHandler(io.Discard, nil)), "", "", false)
+	poll := func(usd float64) {
+		t.Helper()
+		remaining := usd
+		bal := &provider.Balance{Kind: provider.KindWallet, Unit: "USD", Remaining: &remaining}
+		c.evaluate(context.Background(), *a, settings, bal, nil)
+	}
+	firing := func() map[string]bool {
+		t.Helper()
+		alerts, err := st.ListAlerts(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make(map[string]bool, len(alerts))
+		for _, al := range alerts {
+			out[al.Rule] = al.State == store.AlertFiring
+		}
+		return out
+	}
+
+	// 20 USD with 4 USD/h: low balance (20 < 25) and about 5h left (< 6h).
+	poll(20)
+	poll(20)
+	if got := firing(); !got[store.RuleLowBalance] || !got[store.BurnRuleName(6)] {
+		t.Fatalf("threshold alerts did not fire: %v", got)
+	}
+
+	// A 502 from the site is not a recovery of the balance.
+	for i := 0; i < 4; i++ {
+		c.evaluate(context.Background(), *a, settings, nil,
+			&provider.StatusError{Status: 502, Message: "bad gateway"})
+	}
+	if got := firing(); !got[store.RuleLowBalance] || !got[store.BurnRuleName(6)] {
+		t.Fatalf("fetch failure cleared a threshold alert: %v", got)
+	}
+
+	// A successful fetch with no USD balance is also not a recovery.
+	c.evaluate(context.Background(), *a, settings, &provider.Balance{Kind: provider.KindWallet}, nil)
+	if got := firing(); !got[store.RuleLowBalance] || !got[store.BurnRuleName(6)] {
+		t.Fatalf("unjudgeable balance cleared a threshold alert: %v", got)
+	}
+
+	// Once a fresh balance clears both lines, two agreeing polls recover them.
+	poll(28)
+	poll(28)
+	if got := firing(); got[store.RuleLowBalance] || got[store.BurnRuleName(6)] {
+		t.Fatalf("threshold alerts did not recover on a fresh balance: %v", got)
+	}
+}
+
+// TestAuthFailureKeepsFetchFailAlert makes sure a credential rejection does
+// not resolve the fetch_fail alert with a false "抓取已恢复".
+func TestAuthFailureKeepsFetchFailAlert(t *testing.T) {
+	key, _ := secretbox.GenerateKey()
+	box, err := secretbox.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "collector.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	a, err := st.CreateAccount(store.AccountInput{
+		Name: "mock", Provider: "newapi", BaseURL: "https://example.invalid",
+		Secret: "sk-test", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := st.LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.FailStreak > 6 {
+		t.Fatalf("default fail streak = %d, want <= 6", settings.FailStreak)
+	}
+
+	c := New(st, events.NewHub(1), slog.New(slog.NewTextHandler(io.Discard, nil)), "", "", false)
+	failing := *a
+	failing.FailStreak = 5
+	c.evaluate(context.Background(), failing, settings, nil,
+		&provider.StatusError{Status: 502, Message: "bad gateway"})
+
+	firing := func(rule string) bool {
+		t.Helper()
+		alerts, err := st.ListAlerts(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, al := range alerts {
+			if al.Rule == rule {
+				return true
+			}
+		}
+		return false
+	}
+	if !firing(store.RuleFetchFail) {
+		t.Fatal("fetch_fail did not fire after a 502")
+	}
+
+	c.evaluate(context.Background(), failing, settings, nil,
+		&provider.AuthError{Status: 401, Message: "revoked"})
+	if !firing(store.RuleAuthFail) {
+		t.Fatal("auth_fail did not fire on a rejected credential")
+	}
+	if !firing(store.RuleFetchFail) {
+		t.Fatal("auth failure resolved fetch_fail, sending a false recovery")
+	}
+}
