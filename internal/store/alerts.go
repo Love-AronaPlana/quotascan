@@ -217,7 +217,8 @@ func (s *Store) AlertStates(accountID int64) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// ListAlerts returns alerts, firing ones first, then the most recent.
+// ListAlerts returns alerts, firing ones first, grouped by account so alerts
+// from the same site stay together, then most recent.
 func (s *Store) ListAlerts(onlyFiring bool) ([]Alert, error) {
 	q := `SELECT a.id, a.account_id, ac.name, a.rule, a.state, a.message, a.started_at,
 		a.last_sent_at, a.resolved_at
@@ -225,7 +226,7 @@ func (s *Store) ListAlerts(onlyFiring bool) ([]Alert, error) {
 	if onlyFiring {
 		q += ` WHERE a.state = 'firing'`
 	}
-	q += ` ORDER BY (a.state = 'firing') DESC, a.started_at DESC LIMIT 500`
+	q += ` ORDER BY (a.state = 'firing') DESC, ac.name COLLATE NOCASE ASC, a.started_at DESC LIMIT 500`
 	rows, err := s.db.Query(q)
 	if err != nil {
 		return nil, err
