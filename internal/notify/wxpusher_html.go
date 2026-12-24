@@ -37,7 +37,7 @@ func wxPusherHTML(ev Event) string {
 	color := wxSeverityColor(ev.Severity)
 	var b strings.Builder
 	b.WriteString(`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;`)
-	b.WriteString(`font-size:14px;line-height:1.6;color:#14171c;">`)
+	b.WriteString(`font-size:14px;line-height:1.6;color:#14171c;background:#ffffff;border-radius:10px;padding:14px 16px;">`)
 
 	// Header: title plus a colored status dot.
 	b.WriteString(`<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">`)
